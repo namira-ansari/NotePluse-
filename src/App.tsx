@@ -8,7 +8,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import type { AIStatus, PersistedWorkspace, TabId } from './types';
+import type { AIStatus, CustomPrintPayload, PersistedWorkspace, TabId } from './types';
 import {
   clearWorkspaceStorage,
   createInitialWorkspace,
@@ -22,6 +22,7 @@ import { StudentModeTab } from './components/StudentModeTab';
 import { ProfessorModeTab } from './components/ProfessorModeTab';
 import { VoxQTab } from './components/VoxQTab';
 import { TeamGuideDrawer } from './components/TeamGuideDrawer';
+import { CustomPrintSheet } from './components/CustomPrintSheet';
 
 const TABS: Array<{ id: TabId; label: string; shortLabel: string; icon: typeof BookOpen }> = [
   { id: 'student', label: 'Student Mode (NotePulse)', shortLabel: 'NotePulse', icon: BookOpen },
@@ -34,6 +35,7 @@ export default function App() {
   const [teamGuideOpen, setTeamGuideOpen] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [pendingVoxqHandoff, setPendingVoxqHandoff] = useState<string | null>(null);
+  const [customPrintPayload, setCustomPrintPayload] = useState<CustomPrintPayload | null>(null);
 
   const [globalStatus, setGlobalStatus] = useState<AIStatus>({
     state: 'online',
@@ -144,8 +146,32 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const clearPrint = () => {
+      document.documentElement.classList.remove('custom-print-active');
+      setCustomPrintPayload(null);
+    };
+    window.addEventListener('afterprint', clearPrint);
+    return () => {
+      window.removeEventListener('afterprint', clearPrint);
+      document.documentElement.classList.remove('custom-print-active');
+    };
+  }, []);
+
+  const handleTriggerPrint = (payload: CustomPrintPayload) => {
+    setCustomPrintPayload(payload);
+    document.documentElement.classList.add('custom-print-active');
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] dark:bg-[#0B0F19] dark:text-[#F1F5F9] transition-colors duration-200">
+      <CustomPrintSheet payload={customPrintPayload} />
+      <div className="main-workspace-shell flex-1 flex flex-col">
       {/* Top Bar */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/90 dark:bg-[#0B0F19]/90 backdrop-blur-md">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -297,6 +323,7 @@ export default function App() {
               setWorkspace((prev) => ({ ...prev, voiceAutoRead }))
             }
             onHandoffToVoxQ={handleHandoffToVoxQ}
+            onTriggerPrint={handleTriggerPrint}
           />
         )}
 
@@ -338,6 +365,7 @@ export default function App() {
             }
             pendingHandoff={pendingVoxqHandoff}
             onClearPendingHandoff={() => setPendingVoxqHandoff(null)}
+            onTriggerPrint={handleTriggerPrint}
           />
         )}
       </main>
@@ -391,6 +419,7 @@ export default function App() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

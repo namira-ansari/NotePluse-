@@ -97,7 +97,13 @@ export interface ChatMessage {
   contextUsed?: boolean;
   citations?: CitationSource[];
   statusLabel?: string;
+  searchFallback?: boolean;
+  searchFallbackReason?: string;
 }
+
+export type CustomPrintPayload =
+  | { kind: 'studypack'; pack: StudyPack; mode: StudyMode }
+  | { kind: 'markdown'; title: string; subtitle?: string; content: string };
 
 export interface SyllabiQSource {
   id: string;

@@ -193,7 +193,12 @@ export async function requestSyllabiQ(params: {
 }
 
 interface StreamCallbacks {
-  onMeta?: (meta: { model?: string; contextUsed?: boolean }) => void;
+  onMeta?: (meta: {
+    model?: string;
+    contextUsed?: boolean;
+    searchFallback?: boolean;
+    searchFallbackReason?: string;
+  }) => void;
   onRetry?: (attempt: number, reason: string) => void;
   onDelta: (textChunk: string) => void;
   onCitations?: (sources: CitationSource[]) => void;
@@ -282,6 +287,9 @@ export async function streamAssistantReply(
           callbacks.onMeta?.({
             model: typeof parsed.model === 'string' ? parsed.model : undefined,
             contextUsed: typeof parsed.contextUsed === 'boolean' ? parsed.contextUsed : undefined,
+            searchFallback: Boolean(parsed.searchFallback),
+            searchFallbackReason:
+              typeof parsed.searchFallbackReason === 'string' ? parsed.searchFallbackReason : undefined,
           });
         } else if (eventType === 'retry') {
           callbacks.onRetry?.(

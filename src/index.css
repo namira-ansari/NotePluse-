@@ -175,4 +175,25 @@
     margin-bottom: 0 !important;
     padding-bottom: 0 !important;
   }
+
+  .custom-print-active .main-workspace-shell {
+    display: none !important;
+  }
+
+  .custom-print-sheet {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .custom-print-sheet * {
+    color: #0f172a !important;
+    background: transparent !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+  }
 }

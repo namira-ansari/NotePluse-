@@ -107,6 +107,23 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function raceWithTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeoutPromise,
+  ]).catch((err) => {
+    if (timer) clearTimeout(timer);
+    promise.catch(() => {});
+    throw err;
+  });
+}
+
 function sanitizeText(input: unknown, maxLen: number): string {
   if (typeof input !== 'string') return '';
   return input.trim().slice(0, maxLen);
@@ -628,27 +645,40 @@ ${historyText ? `Recent Conversation:\n${historyText}\n\n` : ''}Student Question
       : promptText;
 
   let lastError: ParsedUpstreamError = { httpStatus: 500, reason: 'HTTP 500 Unknown error', retryable: false };
+  let activeWebSearch = webSearch;
+  let searchFallback = false;
+  let searchFallbackReason: string | undefined;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      if (attempt > 0) {
+      if (attempt > 0 && !searchFallback) {
         writeSseEvent(res, 'retry', {
           attempt: attempt + 1,
           reason: lastError.reason,
         });
       }
 
-      const stream = await ai.interactions.create({
+      const createCall = ai.interactions.create({
         model: MODEL_NAME,
         input: inputPayload,
         system_instruction: systemInstruction,
         generation_config: { thinking_level: 'low' },
-        ...(webSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+        ...(activeWebSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
         stream: true,
         store: false,
       });
 
-      writeSseEvent(res, 'meta', { model: MODEL_NAME, httpStatus: 200, attempt: attempt + 1 });
+      const stream = activeWebSearch
+        ? await raceWithTimeout(createCall, 8000, 'HTTP 408 Web Search grounding timeout')
+        : await createCall;
+
+      writeSseEvent(res, 'meta', {
+        model: MODEL_NAME,
+        httpStatus: 200,
+        attempt: attempt + 1,
+        searchFallback,
+        searchFallbackReason,
+      });
 
       let emittedAny = false;
       let citations: Array<{ url: string; title?: string }> = [];
@@ -675,13 +705,16 @@ ${historyText ? `Recent Conversation:\n${historyText}\n\n` : ''}Student Question
       return;
     } catch (err) {
       lastError = parseUpstreamError(err);
-      if (webSearch && lastError.httpStatus === 429) {
-        lastError = {
-          httpStatus: 429,
-          reason: 'HTTP 429 Web Search grounding quota exceeded — turn off Web Search or use a billing-enabled key',
-          retryable: false,
-        };
-        break;
+      if (activeWebSearch && (lastError.httpStatus === 429 || lastError.httpStatus === 408 || lastError.httpStatus === 403)) {
+        activeWebSearch = false;
+        searchFallback = true;
+        searchFallbackReason =
+          lastError.httpStatus === 429
+            ? 'Live Web Search quota exceeded (HTTP 429) — answered via Online AI without web search'
+            : lastError.httpStatus === 408
+            ? 'Live Web Search timed out (HTTP 408) — answered via Online AI without web search'
+            : 'Live Web Search unavailable (HTTP 403) — answered via Online AI without web search';
+        continue;
       }
       if (!lastError.retryable || attempt === 2) break;
       await sleep(700 * (attempt + 1));
@@ -749,31 +782,40 @@ app.post('/api/voxq/stream', async (req: Request, res: Response) => {
       : promptText;
 
   let lastError: ParsedUpstreamError = { httpStatus: 500, reason: 'HTTP 500 Unknown error', retryable: false };
+  let activeWebSearch = webSearch;
+  let searchFallback = false;
+  let searchFallbackReason: string | undefined;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      if (attempt > 0) {
+      if (attempt > 0 && !searchFallback) {
         writeSseEvent(res, 'retry', {
           attempt: attempt + 1,
           reason: lastError.reason,
         });
       }
 
-      const stream = await ai.interactions.create({
+      const createCall = ai.interactions.create({
         model: MODEL_NAME,
         input: inputPayload,
         system_instruction: systemInstruction,
         generation_config: { thinking_level: 'low' },
-        ...(webSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+        ...(activeWebSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
         stream: true,
         store: false,
       });
+
+      const stream = activeWebSearch
+        ? await raceWithTimeout(createCall, 8000, 'HTTP 408 Web Search grounding timeout')
+        : await createCall;
 
       writeSseEvent(res, 'meta', {
         model: MODEL_NAME,
         httpStatus: 200,
         attempt: attempt + 1,
         contextUsed: Boolean(notesText),
+        searchFallback,
+        searchFallbackReason,
       });
 
       let emittedAny = false;
@@ -801,13 +843,16 @@ app.post('/api/voxq/stream', async (req: Request, res: Response) => {
       return;
     } catch (err) {
       lastError = parseUpstreamError(err);
-      if (webSearch && lastError.httpStatus === 429) {
-        lastError = {
-          httpStatus: 429,
-          reason: 'HTTP 429 Web Search grounding quota exceeded — turn off Web Search or use a billing-enabled key',
-          retryable: false,
-        };
-        break;
+      if (activeWebSearch && (lastError.httpStatus === 429 || lastError.httpStatus === 408 || lastError.httpStatus === 403)) {
+        activeWebSearch = false;
+        searchFallback = true;
+        searchFallbackReason =
+          lastError.httpStatus === 429
+            ? 'Live Web Search quota exceeded (HTTP 429) — answered via Online AI without web search'
+            : lastError.httpStatus === 408
+            ? 'Live Web Search timed out (HTTP 408) — answered via Online AI without web search'
+            : 'Live Web Search unavailable (HTTP 403) — answered via Online AI without web search';
+        continue;
       }
       if (!lastError.retryable || attempt === 2) break;
       await sleep(700 * (attempt + 1));

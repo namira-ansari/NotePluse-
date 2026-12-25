@@ -29,6 +29,7 @@ import type {
   AIStatus,
   AttachedImage,
   ChatMessage,
+  CustomPrintPayload,
   QuizState,
   StudyMode,
   StudyPack,
@@ -38,7 +39,13 @@ import { estimateReadingTimeSaved, ingestUploadedFile, MAX_IMAGES_ATTACHED } fro
 import { extractDynamicPulsePrompts, SAMPLE_COURSE_CODE, SAMPLE_NOTES_TEXT } from '../lib/sampleData';
 import { requestStudyPack, streamAssistantReply } from '../lib/apiClient';
 import { buildFallbackPulseReply, buildFallbackStudyPack } from '../lib/fallbacks';
+import {
+  downloadMarkdownDocx,
+  downloadStudyPackDocx,
+  formatStudyPackModeText,
+} from '../lib/exportContent';
 import { isSpeechSupported, speakText, stopSpeech } from '../lib/speech';
+import { ExportActionBar } from './ExportActionBar';
 import { HeadsetBotAvatar } from './HeadsetBotAvatar';
 import { MarkdownText } from './MarkdownText';
 import { StatusPill } from './StatusPill';
@@ -68,6 +75,7 @@ interface StudentModeTabProps {
   voiceAutoRead: boolean;
   onVoiceAutoReadChange: (val: boolean) => void;
   onHandoffToVoxQ: (question: string) => void;
+  onTriggerPrint: (payload: CustomPrintPayload) => void;
 }
 
 const STUDY_MODES: Array<{ id: StudyMode; label: string; icon: typeof BookOpen }> = [
@@ -101,6 +109,7 @@ export function StudentModeTab({
   voiceAutoRead,
   onVoiceAutoReadChange,
   onHandoffToVoxQ,
+  onTriggerPrint,
 }: StudentModeTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pulseEndRef = useRef<HTMLDivElement | null>(null);
@@ -375,6 +384,19 @@ export function StudentModeTab({
             model: meta.model,
             updatedAt: Date.now(),
           });
+          if (meta.searchFallback) {
+            onPulseMessagesChange((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      searchFallback: true,
+                      searchFallbackReason: meta.searchFallbackReason,
+                    }
+                  : m
+              )
+            );
+          }
         },
         onRetry: (attempt, reason) => {
           onPulseStatusChange({
@@ -664,14 +686,24 @@ export function StudentModeTab({
             </div>
 
             {studyPack && (
-              <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[230px]">
-                {studyPack.isFallback ? (
-                  <span className="text-rose-700 dark:text-rose-300 font-medium">
-                    Fallback: {studyPack.fallbackReason}
-                  </span>
-                ) : (
-                  <span>{studyPack.sourceLabel}</span>
-                )}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[230px]">
+                  {studyPack.isFallback ? (
+                    <span className="text-rose-700 dark:text-rose-300 font-medium">
+                      Fallback: {studyPack.fallbackReason}
+                    </span>
+                  ) : (
+                    <span>{studyPack.sourceLabel}</span>
+                  )}
+                </div>
+                <ExportActionBar
+                  compact
+                  onCopy={() => navigator.clipboard.writeText(formatStudyPackModeText(studyPack, activeStudyMode))}
+                  onDownloadDocx={() => downloadStudyPackDocx(studyPack, activeStudyMode)}
+                  onDownloadPdf={() =>
+                    onTriggerPrint({ kind: 'studypack', pack: studyPack, mode: activeStudyMode })
+                  }
+                />
               </div>
             )}
           </div>
@@ -1039,6 +1071,12 @@ export function StudentModeTab({
                           </span>
                         )}
 
+                        {msg.searchFallback && msg.searchFallbackReason && (
+                          <div className="text-[11px] text-amber-700 dark:text-amber-300 pt-1">
+                            {msg.searchFallbackReason}
+                          </div>
+                        )}
+
                         {msg.isFallback && msg.fallbackReason && (
                           <div className="text-[11px] font-medium text-rose-700 dark:text-rose-300 pt-1">
                             Fallback: {msg.fallbackReason}
@@ -1079,9 +1117,34 @@ export function StudentModeTab({
                           </div>
                         )}
 
-                        {/* Voice Replay Action */}
+                        {/* Export + Voice Replay Actions */}
                         {!msg.isStreaming && msg.content && (
-                          <div className="flex items-center justify-end gap-2 pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80">
+                            <ExportActionBar
+                              compact
+                              onCopy={() => navigator.clipboard.writeText(msg.content)}
+                              onDownloadDocx={() =>
+                                downloadMarkdownDocx({
+                                  title: `Pulse Tutor Answer — ${courseCode || 'NotePulse'}`,
+                                  subtitle: msg.isFallback
+                                    ? `Fallback: ${msg.fallbackReason}`
+                                    : 'Online AI (gemini-helium) · Grounded in attached notes',
+                                  content: msg.content,
+                                  filename: `${courseCode || 'NotePulse'}_Pulse_Answer`,
+                                })
+                              }
+                              onDownloadPdf={() =>
+                                onTriggerPrint({
+                                  kind: 'markdown',
+                                  title: `Pulse Tutor Answer — ${courseCode || 'NotePulse'}`,
+                                  subtitle: msg.isFallback
+                                    ? `Fallback: ${msg.fallbackReason}`
+                                    : 'Online AI (gemini-helium) · Grounded in attached notes',
+                                  content: msg.content,
+                                })
+                              }
+                            />
+
                             <button
                               type="button"
                               onClick={() => speakMessage(msg.id, msg.content)}

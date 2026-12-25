@@ -8,11 +8,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { AIStatus, AttachedImage, ChatMessage } from '../types';
+import type { AIStatus, AttachedImage, ChatMessage, CustomPrintPayload } from '../types';
 import { VOXQ_STARTER_PROMPTS } from '../lib/sampleData';
 import { streamAssistantReply } from '../lib/apiClient';
+import { downloadMarkdownDocx } from '../lib/exportContent';
 import { buildFallbackVoxqReply } from '../lib/fallbacks';
 import { isSpeechSupported, speakText, stopSpeech } from '../lib/speech';
+import { ExportActionBar } from './ExportActionBar';
 import { HeadsetBotAvatar } from './HeadsetBotAvatar';
 import { MarkdownText } from './MarkdownText';
 import { StatusPill } from './StatusPill';
@@ -30,6 +32,7 @@ interface VoxQTabProps {
   onVoiceAutoReadChange: (val: boolean) => void;
   pendingHandoff: string | null;
   onClearPendingHandoff: () => void;
+  onTriggerPrint: (payload: CustomPrintPayload) => void;
 }
 
 export function VoxQTab({
@@ -45,6 +48,7 @@ export function VoxQTab({
   onVoiceAutoReadChange,
   pendingHandoff,
   onClearPendingHandoff,
+  onTriggerPrint,
 }: VoxQTabProps) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -165,6 +169,19 @@ export function VoxQTab({
             model: meta.model,
             updatedAt: Date.now(),
           });
+          if (meta.searchFallback) {
+            onVoxqMessagesChange((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      searchFallback: true,
+                      searchFallbackReason: meta.searchFallbackReason,
+                    }
+                  : m
+              )
+            );
+          }
         },
         onRetry: (attempt, reason) => {
           onVoxqStatusChange({
@@ -415,6 +432,11 @@ export function VoxQTab({
                         <span>
                           {msg.contextUsed ? 'Course notes referenced' : 'General knowledge'}
                         </span>
+                        {msg.searchFallback && msg.searchFallbackReason && (
+                          <span className="text-amber-700 dark:text-amber-300 font-medium">
+                            {msg.searchFallbackReason}
+                          </span>
+                        )}
                         {msg.isFallback && msg.fallbackReason && (
                           <span className="text-rose-700 dark:text-rose-300 font-medium">
                             Fallback: {msg.fallbackReason}
@@ -452,21 +474,46 @@ export function VoxQTab({
                       )}
 
                       {!msg.isStreaming && msg.content && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          {msg.isFallback && msg.fallbackReason?.includes('Web Search') && msg.handoffQuestion ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setWebSearch(false);
-                                void sendQuestion(msg.handoffQuestion!, false, false);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold text-white bg-gradient-to-r from-[#7C3AED] to-[#06B6D4] hover:opacity-95 transition-opacity"
-                            >
-                              Retry without Web Search
-                            </button>
-                          ) : (
-                            <span />
-                          )}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ExportActionBar
+                              compact
+                              onCopy={() => navigator.clipboard.writeText(msg.content)}
+                              onDownloadDocx={() =>
+                                downloadMarkdownDocx({
+                                  title: `VoxQ Answer${courseCode ? ` — ${courseCode}` : ''}`,
+                                  subtitle: msg.isFallback
+                                    ? `Fallback: ${msg.fallbackReason}`
+                                    : `${msg.contextUsed ? 'Course notes referenced' : 'General knowledge'} · Online AI (gemini-helium)`,
+                                  content: msg.content,
+                                  filename: `${courseCode || 'VoxQ'}_Answer`,
+                                })
+                              }
+                              onDownloadPdf={() =>
+                                onTriggerPrint({
+                                  kind: 'markdown',
+                                  title: `VoxQ Answer${courseCode ? ` — ${courseCode}` : ''}`,
+                                  subtitle: msg.isFallback
+                                    ? `Fallback: ${msg.fallbackReason}`
+                                    : `${msg.contextUsed ? 'Course notes referenced' : 'General knowledge'} · Online AI (gemini-helium)`,
+                                  content: msg.content,
+                                })
+                              }
+                            />
+
+                            {msg.isFallback && msg.fallbackReason?.includes('Web Search') && msg.handoffQuestion && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWebSearch(false);
+                                  void sendQuestion(msg.handoffQuestion!, false, false);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold text-white bg-gradient-to-r from-[#7C3AED] to-[#06B6D4] hover:opacity-95 transition-opacity"
+                              >
+                                Retry without Web Search
+                              </button>
+                            )}
+                          </div>
 
                           <button
                             type="button"
