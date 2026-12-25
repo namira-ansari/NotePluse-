@@ -1,0 +1,6 @@
+{
+  "name": "NotePulse + SyllabiQ",
+  "description": "Turn course material into clarity. Zero-login, online-first academic AI workspace with Student Study Pack, grounded Pulse tutor, SyllabiQ exam compiler, and VoxQ assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
